@@ -1,4 +1,5 @@
 import datetime
+import gzip
 import json
 import sys
 import tempfile
@@ -57,13 +58,42 @@ class GetDailyTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
+    def test_urllib_sends_gzip_header_and_decompresses_response(self):
+        payload = '{"report":{"date":"2026-12-08"}}'
+        compressed = gzip.compress(payload.encode("utf-8"))
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = compressed
+        resp.headers = {"Content-Encoding": "gzip"}
+
+        with mock.patch.object(aihot.urllib.request, "urlopen", return_value=resp) as urlopen:
+            text = aihot.fetch("https://aihot.news/api/v1/dailies/latest")
+
+        self.assertEqual(text, payload)
+        req = urlopen.call_args.args[0]
+        self.assertEqual(req.get_header("Accept-encoding"), "gzip")
+
+    def test_urllib_handles_uncompressed_response(self):
+        payload = '{"report":{"date":"2026-12-08"}}'
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = payload.encode("utf-8")
+        resp.headers = {}
+
+        with mock.patch.object(aihot.urllib.request, "urlopen", return_value=resp):
+            text = aihot.fetch("https://aihot.news/api/v1/dailies/latest")
+
+        self.assertEqual(text, payload)
+
     def test_http_error_in_curl_fallback_raises(self):
         failed = mock.Mock(returncode=22, stdout="")
         with mock.patch.object(aihot.urllib.request, "urlopen", side_effect=OSError("down")):
             with mock.patch.object(aihot.subprocess, "run", return_value=failed) as run:
                 with self.assertRaises(RuntimeError):
                     aihot.fetch("https://aihot.news/api/v1/dailies/latest")
-        self.assertIn("-fsSL", run.call_args.args[0])
+        cmd = run.call_args.args[0]
+        self.assertIn("-fsSL", cmd)
+        self.assertIn("--compressed", cmd)
 
 
 class BuildMarkdownTest(unittest.TestCase):

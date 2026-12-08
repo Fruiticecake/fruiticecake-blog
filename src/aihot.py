@@ -11,6 +11,7 @@
 import os
 import sys
 import json
+import gzip
 import datetime
 import re
 import urllib.request
@@ -39,12 +40,22 @@ BJ = datetime.timezone(datetime.timedelta(hours=8))
 
 def fetch(url):
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": UA, "Accept-Encoding": "gzip"},
+        )
         with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read().decode("utf-8")
+            raw = r.read()
+            headers = getattr(r, "headers", None)
+            encoding = (headers.get("Content-Encoding", "") if headers else "").lower()
+            if "gzip" in encoding or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            return raw.decode("utf-8")
     except Exception:
-        out = subprocess.run(["curl", "-fsSL", "-H", f"User-Agent: {UA}", url],
-                             capture_output=True, text=True, timeout=40)
+        out = subprocess.run(
+            ["curl", "-fsSL", "--compressed", "-H", f"User-Agent: {UA}", url],
+            capture_output=True, text=True, timeout=40,
+        )
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout
         raise RuntimeError("fetch failed: " + url)
